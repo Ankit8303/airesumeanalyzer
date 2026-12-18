@@ -6,17 +6,24 @@ import cors from "cors";
 import interviewRoute from "./src/routes/interview.routes.js";
 dotenv.config({ quiet: true });
 const app = express();
-const allowedOrigins = [
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  process.env.VERCEL_FRONTEND_LINK,
-]
-  .filter(Boolean)
-  .map((origin) =>
-    origin.startsWith("http://") || origin.startsWith("https://")
-      ? origin
-      : `https://${origin}`,
-  );
+const allowedOrigins = new Set(
+  [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://airesumeanalyzer-frontend-seven.vercel.app",
+    process.env.VERCEL_FRONTEND_LINK,
+  ]
+    .filter(Boolean)
+    .map((origin) => origin.trim().replace(/\/$/, "").replace(/^http:\/\//, "https://")),
+);
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // server-to-server, health checks and same-origin requests
+  const normalized = origin.trim().replace(/\/$/, "");
+  if (allowedOrigins.has(normalized)) return true;
+  // Allow Vercel preview URLs belonging to this frontend project only.
+  return /^https:\/\/airesumeanalyzer-frontend(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(normalized);
+}
 
 app.use(express.json());
 app.use(cookieParser());
@@ -25,13 +32,14 @@ app.use(express.urlencoded({ extended: true }));
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-
+      if (isAllowedOrigin(origin)) return callback(null, true);
+      console.warn("Blocked CORS origin:", origin);
       return callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    optionsSuccessStatus: 204,
   }),
 );
 //! interview api
