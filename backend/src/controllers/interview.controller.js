@@ -176,10 +176,17 @@ export async function generateInterviewReportController(req, res) {
       });
     }
     console.error("Error in generateInterviewReportController:", error);
-    return res.status(500).json({
+    const status = Number(error?.status);
+    const safeStatus = [400, 401, 403, 408, 429, 502, 503, 504].includes(status)
+      ? status
+      : 500;
+    return res.status(safeStatus).json({
       success: false,
-      message: "Server crashed while generating report",
-      error: error.message,
+      message: safeStatus === 503
+        ? "AI service is temporarily busy. Please retry in 30–60 seconds."
+        : safeStatus === 502
+          ? "AI service returned an invalid response. Please retry."
+          : "Failed to generate interview strategy.",
     });
   }
 }
