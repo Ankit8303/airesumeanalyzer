@@ -1,12 +1,30 @@
 import mongoose from "mongoose";
 
-async function connectDb() {
+let connectionPromise;
+
+export default async function connectDb() {
+  if (mongoose.connection.readyState === 1) return mongoose.connection;
+  if (connectionPromise) return connectionPromise;
+
+  if (!process.env.MONGODB_URI) {
+    throw new Error("MONGODB_URI is not configured");
+  }
+
+  connectionPromise = mongoose.connect(process.env.MONGODB_URI, {
+    serverSelectionTimeoutMS: 8000,
+    connectTimeoutMS: 8000,
+    maxPoolSize: 10,
+    minPoolSize: 0,
+    bufferCommands: false,
+  });
+
   try {
-    await mongoose.connect(process.env.MONGODB_URI)
-    console.log("mongo db connected successfully")
+    await connectionPromise;
+    console.log("MongoDB connected");
+    return mongoose.connection;
   } catch (error) {
-    console.log("mongo db connection me error aa gya hai!", error)
+    connectionPromise = undefined;
+    console.error("MongoDB connection failed:", error.message);
+    throw error;
   }
 }
-
-export default connectDb;
