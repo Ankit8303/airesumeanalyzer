@@ -19,44 +19,41 @@ function parseAiJson(rawText) {
 }
 
 function isTransientGeminiError(error) {
-  const status = error?.status ?? error?.code;
-  if (status === 429 || status === 503) {
-    return true;
-  }
+  const status = Number(error?.status ?? error?.code);
+  if ([408, 429, 500, 502, 503, 504].includes(status)) return true;
   const message = String(error?.message || error || "");
-  return /UNAVAILABLE|high demand|RESOURCE_EXHAUSTED/i.test(message);
+  return /UNAVAILABLE|high demand|RESOURCE_EXHAUSTED|overloaded|temporarily unavailable/i.test(message);
 }
 
-async function generateJsonWithRetry(prompt, options = {}) {
-  const { temperature = 0.2 } = options;
-  const backoffMs = [1500, 3000];
-  const maxAttempts = 3;
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      const response = await client.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: prompt }],
-          },
-        ],
-        config: {
-          responseMimeType: "application/json",
-          temperature,
-        },
-      });
-      return parseAiJson(response.text);
-    } catch (error) {
-      if (attempt < maxAttempts && isTransientGeminiError(error)) {
-        const delay = backoffMs[attempt - 1];
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        continue;
+async function generateJsonWithRetry(prompt) {
+  let lastError;
+  for (const model of GEMINI_MODELS) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const response = await client.models.generateContent({
+          model,
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          config: { responseMimeType: "application/json" },
+        });
+        if (!response.text) throw new Error(`Gemini model ${model} returned an empty response`);
+        return parseAiJson(response.text);
+      } catch (error) {
+        lastError = error;
+        if (!isTransientGeminiError(error)) throw error;
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
+        }
       }
-      throw error;
     }
   }
+  const serviceError = new Error(
+    "AI generation is temporarily unavailable. Please retry in 30–60 seconds."
+  );
+  serviceError.status = 503;
+  serviceError.cause = lastError;
+  throw serviceError;
 }
 
 const ATS_ALIAS_GROUPS = [
@@ -430,7 +427,7 @@ REQUIRED JSON FORMAT:
 `;
 
   try {
-    const data = await generateJsonWithRetry(prompt, { temperature: 0.2 });
+    const data = await generateJsonWithRetry(prompt);
     const validatedData = interviewReportSchema.parse(data);
     const candidateText = [resume, selfDescription].filter(Boolean).join("\n");
     const verifiedKeywords = verifyAtsKeywords(
@@ -444,8 +441,12 @@ REQUIRED JSON FORMAT:
       ...verifiedKeywords,
     };
   } catch (err) {
-    console.error("AI Validation error:", err);
-    throw new Error("AI returned an invalid report format, please try again.");
+    console.error("AI report generation/validation error:", err);
+    if (isTransientGeminiError(err) || err?.status === 503) throw err;
+    const formatError = new Error("AI returned an invalid report format. Please try again.");
+    formatError.status = 502;
+    formatError.cause = err;
+    throw formatError;
   }
 }
 
