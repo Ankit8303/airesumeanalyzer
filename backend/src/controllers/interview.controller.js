@@ -1,4 +1,4 @@
-import { PDFParse } from "pdf-parse";
+import pdfParse from "pdf-parse";
 import generateInterviewReport, {
   evaluateCandidateAnswer,
   generateAdditionalQuestions,
@@ -31,17 +31,11 @@ class PdfExtractionError extends Error {
 }
 
 async function extractTextFromPdfBuffer(buffer) {
-  let parser;
   try {
-    parser = new PDFParse({ data: buffer });
-    const data = await parser.getText();
+    const data = await pdfParse(buffer);
     return typeof data?.text === "string" ? data.text : "";
   } catch (error) {
     throw new PdfExtractionError(error);
-  } finally {
-    if (parser) {
-      await parser.destroy().catch(() => {});
-    }
   }
 }
 
